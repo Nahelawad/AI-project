@@ -1,9 +1,5 @@
-import Image from "next/image";
+import ChatInterface from "@/app/components/chat/ChatInterface";
 
 export default function Home() {
-  return (
-    <div>
-      <h1>Welcome to NAS</h1>
-    </div>
-  );
+  return <ChatInterface />;
 }
