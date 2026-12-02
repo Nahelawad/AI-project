@@ -38,24 +38,6 @@ const suggestions = [
   },
 ];
 
-function getMockReply(question: string): string {
-  const text = question.toLowerCase();
-
-  if (text.includes("iphone") || text.includes("compatib")) {
-    return "Many newer iPhone models support eSIM, but compatibility depends on the exact model and region. In the full version, I'll check our knowledge base and cite the relevant device guide.";
-  }
-
-  if (text.includes("activat") || text.includes("install")) {
-    return "eSIM activation typically involves installing a mobile plan using a QR code or your provider's app. The exact steps depend on your device and carrier. Our future AI assistant will retrieve those instructions from trusted documents.";
-  }
-
-  if (text.includes("roam") || text.includes("travel")) {
-    return "A travel eSIM can provide mobile data abroad without replacing your physical SIM. Coverage, pricing and activation rules vary by provider. We'll connect this chat to real support documents in a later step.";
-  }
-
-  return "That's a useful eSIM question! I'm currently running in demo mode. Once we build the RAG pipeline, I'll search the knowledge base and provide a grounded answer with source citations.";
-}
-
 export default function ChatInterface() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
@@ -63,61 +45,109 @@ export default function ChatInterface() {
   const [isTyping, setIsTyping] = useState(false);
 
   const bottomRef = useRef<HTMLDivElement>(null);
-  const responseTimer = useRef<ReturnType<typeof setTimeout> | null>(
-    null
-  );
+ const requestController = useRef<AbortController | null>(null);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, isTyping]);
 
   useEffect(() => {
-    return () => {
-      if (responseTimer.current) {
-        clearTimeout(responseTimer.current);
-      }
-    };
-  }, []);
+  return () => {
+    requestController.current?.abort();
+  };
+}, []);
 
-  function startNewChat() {
-    if (responseTimer.current) {
-      clearTimeout(responseTimer.current);
-      responseTimer.current = null;
+ function startNewChat() {
+  requestController.current?.abort();
+  requestController.current = null;
+
+  setMessages([]);
+  setInput("");
+  setIsTyping(false);
+  setSidebarOpen(false);
+}
+
+  
+async function sendMessage(question?: string) {
+  const content = (question ?? input).trim();
+
+  if (!content || isTyping) return;
+
+  const userMessage: Message = {
+    id: crypto.randomUUID(),
+    role: "user",
+    content,
+  };
+
+  setMessages((previous) => [
+    ...previous,
+    userMessage,
+  ]);
+
+  setInput("");
+  setIsTyping(true);
+
+  const controller = new AbortController();
+  requestController.current = controller;
+
+  try {
+    const response = await fetch("/api/chat", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        message: content,
+      }),
+      signal: controller.signal,
+    });
+
+    const data = await response.json();
+
+    if (!response.ok) {
+      throw new Error(data.error || "Something went wrong.");
     }
 
-    setMessages([]);
-    setInput("");
-    setIsTyping(false);
-    setSidebarOpen(false);
-  }
+    if (typeof data.reply !== "string") {
+      throw new Error("Invalid response from the server.");
+    }
 
-  function sendMessage(question?: string) {
-    const content = (question ?? input).trim();
+    if (controller.signal.aborted) return;
 
-    if (!content || isTyping) return;
-
-    const userMessage: Message = {
+    const assistantMessage: Message = {
       id: crypto.randomUUID(),
-      role: "user",
-      content,
+      role: "assistant",
+      content: data.reply,
     };
 
-    setMessages((previous) => [...previous, userMessage]);
-    setInput("");
-    setIsTyping(true);
+    setMessages((previous) => [
+      ...previous,
+      assistantMessage,
+    ]);
+  } catch (error) {
+    if (controller.signal.aborted) return;
 
-    responseTimer.current = setTimeout(() => {
-      const assistantMessage: Message = {
-        id: crypto.randomUUID(),
-        role: "assistant",
-        content: getMockReply(content),
-      };
+    const errorMessage: Message = {
+      id: crypto.randomUUID(),
+      role: "assistant",
+      content:
+        error instanceof Error
+          ? `Error: ${error.message}`
+          : "An unexpected error occurred.",
+    };
 
-      setMessages((previous) => [...previous, assistantMessage]);
+    setMessages((previous) => [
+      ...previous,
+      errorMessage,
+    ]);
+  } finally {
+    if (requestController.current === controller) {
+      requestController.current = null;
       setIsTyping(false);
-      responseTimer.current = null;
-    }, 700);
+    }
   }
+}
+
 
   return (
     <div className="flex h-dvh overflow-hidden bg-slate-50 text-slate-900">
